@@ -1,0 +1,23 @@
+{
+  "name": "Luminous Tide",
+  "version": "0.1.0",
+  "hash": "61fb116bec54",
+  "description": "Bioluminescent jellyfish drifting in a living reef",
+  "author": "Ash Wu(hSATAC)",
+  "category": "Visualisations",
+  "requires_internet": false,
+  "urls": [
+    [
+      "plugins/luminous_tide/__init__.py",
+      "__init__.py"
+    ],
+    [
+      "plugins/luminous_tide/config.html",
+      "config.html"
+    ],
+    [
+      "plugins/luminous_tide/thumbnail.png",
+      "thumbnail.png"
+    ]
+  ]
+}
