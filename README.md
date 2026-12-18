@@ -25,7 +25,9 @@ The [stock plugin loader](https://github.com/pimoroni/artmatrix/blob/main/docs/p
 
 ## Try it
 
-Every ten seconds, a fresh mix of activity draws plankton toward the adults, stirs the current and helps young jellyfish hatch. The three adults persist and up to nine young can coexist. Occasional vortices scatter sparks through the water.
+Every ten seconds, a fresh mix of activity draws plankton toward the adults, stirs the current and helps young jellyfish hatch. The three adults persist and up to nine young can coexist.
+
+Before a wave, one adult contracts and gathers light for 14 frames (0.7 seconds at 20 FPS). It releases a wave in its own color. Nearby jellyfish flash and recoil first, followed by more distant ones. The moving water sways tentacles and sea grass, scatters fish and lights up plankton. Pulses during the same wave add to its strength up to a limit.
 
 For an unobstructed trial, let the scene run for a minute. Tap its name or thumbnail in the display settings to turn on **Show FPS**. After the first second the two digits at the lower left report rendered frames per second, rounded over roughly one second. The cap is 20 FPS. Watch the number during particle bursts and compare with steady swimming. The LED scan rate is separate.
 
@@ -35,7 +37,7 @@ Changing a setting saves the configuration and reloads the scene. Animation stat
 
 Run the tests with Python and pytest. Use a matching build of mpy-cross for the optional ARM compilation check.
 
-The hardware trial is still pending. Host playback uses a simulated clock, so it only shows the intended cadence. The offline checks cover frame timing, screen swaps, synthetic events, bounds and the FPS option.
+Version 0.1.0 ran on an Art Matrix. The wave in 0.1.1 has been tested on the Unix port of MicroPython with a simulated clock. Its frame rate on hardware is still unmeasured. Offline checks cover frame timing, screen swaps, synthetic events, wave propagation and recovery, bounds and the FPS option.
 
 ```sh
 python -m pytest -q tests/test_luminous_tide.py
@@ -48,4 +50,5 @@ Use the MicroPython revision pinned in the [firmware build script](https://githu
 
 | Version | What changed |
 | --- | --- |
+| [v0.1.1](https://github.com/hSATAC/artmatrix-luminous-tide/tree/v0.1.1) | Waves that travel through the jellyfish, fish and sea grass |
 | [v0.1.0](https://github.com/hSATAC/artmatrix-luminous-tide/tree/v0.1.0) | Offline reef with three adult jellyfish and up to nine young |

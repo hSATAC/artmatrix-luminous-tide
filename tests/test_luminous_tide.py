@@ -137,3 +137,56 @@ def test_new_surface_gets_a_frame_even_within_rate_limit(tide):
     clock.ms += 10
     scene["update"]()
     assert all(scene["screen"])
+
+
+def test_error_gathers_at_parent_before_releasing(tide):
+    scene, _ = tide
+    scene["feed"](1, 3, 3)
+    parent = scene["colony"][1]
+    wave = scene["surge"]
+    parent.x, parent.y = 56, 78
+    scene["frame"] = wave.release - 1
+    wave.advance()
+    assert wave.x == 56 and wave.y == 78
+    assert parent.heat > 1
+    scene["frame"] = wave.release
+    wave.advance()
+    assert parent.pulse == 1
+    parent.x += 5
+    scene["frame"] += 1
+    wave.advance()
+    assert wave.x == 56
+
+
+def test_wave_hits_each_neighbor_once_in_order_and_fades(tide):
+    scene, _ = tide
+    source, near, far = scene["colony"][:3]
+    source.x, near.x, far.x = 20, 50, 105
+    source.y = near.y = far.y = 50
+    near.vx = far.vx = 0
+    scene["feed"](0, 3, 5)
+    wave = scene["surge"]
+    for tick in range(wave.release, wave.release + 12):
+        scene["frame"] = tick
+        wave.advance()
+    assert near.vx > 0 and far.vx == 0
+    impulse = near.vx
+    for tick in range(wave.release + 12, wave.release + 36):
+        scene["frame"] = tick
+        wave.advance()
+    assert near.vx == impulse
+    assert 0 < far.vx < near.vx
+    scene["frame"] = 110
+    scene["advance"]()
+    assert scene["surge"] is None
+    assert not any(scene["WAKE"])
+
+
+def test_pressure_moves_water_only_at_the_front(tide):
+    scene, _ = tide
+    fx, fy = [2048] * 289, [2048] * 289
+    scene["push_water"](fx, fy, scene["WAKE"], 64, 64, 32, 500)
+    assert fx[8 * 17 + 4] < 2048 < fx[8 * 17 + 12]
+    assert fy[4 * 17 + 8] < 2048 < fy[12 * 17 + 8]
+    assert fx[8 * 17 + 8] == fy[0] == 2048
+    assert scene["WAKE"][8 * 17 + 12] > scene["WAKE"][8 * 17 + 8]

@@ -304,6 +304,7 @@ def glow(pixels: ptr32, cx: int, cy: int, radius: int, color: int, strength: int
 # Velocities use 1/256 px per frame, biased by 2048 for unsigned loads.
 FIELD_X = words(17 * 17)
 FIELD_Y = words(17 * 17)
+WAKE = bytearray(17 * 17)
 VORTICES = const(7)
 VORTEX = words(VORTICES * 6)
 next_vortex = 0
@@ -621,7 +622,9 @@ for _i in range(MOTES):
 
 
 @micropython.viper
-def habitat(pixels: ptr32, dust: ptr32, wave: ptr32, fx: ptr32, fy: ptr32, tick: int):
+def habitat(
+    pixels: ptr32, dust: ptr32, wave: ptr32, fx: ptr32, fy: ptr32, wake: ptr8, tick: int
+):
     for i in range(MOTES):
         j = i * 3
         x = dust[j]
@@ -636,7 +639,11 @@ def habitat(pixels: ptr32, dust: ptr32, wave: ptr32, fx: ptr32, fy: ptr32, tick:
         level = wave[(phase + tick * (6 + (phase & 7))) & 1023]
         bright = 34 + ((level * (phase & 127)) >> 9)
         pixels[at] = OPAQUE | (bright >> 2) | (bright << 8) | ((bright + 45) << 16)
-        if level > 465 and phase & 7 == 0 and at >= 128 and at < 16256:
+        if (
+            ((level > 465 and phase & 7 == 0) or wake[grid] > 148)
+            and at >= 128
+            and at < 16256
+        ):
             pixels[at - 128] = OPAQUE | 0xDD9455
             pixels[at + 128] = OPAQUE | 0xDD9455
             if (at & 127) > 0 and (at & 127) < 127:
@@ -662,10 +669,16 @@ def habitat(pixels: ptr32, dust: ptr32, wave: ptr32, fx: ptr32, fy: ptr32, tick:
                 - 5
                 + ((wave[(tick * 19 + i * 39) & 1023] - 256) >> 8)
             )
-            if px > 0 and px < 127:
+            if px <= 0 or px >= 127:
+                continue
+            # A school fans apart as the front passes, then regroups.
+            kick = wake[(py >> 3) * 17 + (px >> 3)]
+            px += (kick * (i - 4)) >> 7
+            py += (kick * (((i * 7) % 9) - 4)) >> 7
+            if px > 0 and px < 127 and py > 0 and py < 128:
                 at = (py << 7) + px
                 color = OPAQUE | 0x360F06
-                if (i + group) % 5 == 0:
+                if kick > 70 or (i + group) % 5 == 0:
                     color = OPAQUE | 0xD2A637
                 pixels[at] = color
                 pixels[at + 1] = color
@@ -674,15 +687,19 @@ def habitat(pixels: ptr32, dust: ptr32, wave: ptr32, fx: ptr32, fy: ptr32, tick:
 
 
 @micropython.viper
-def grass(pixels: ptr32, wave: ptr32, tick: int):
+def grass(pixels: ptr32, wave: ptr32, wake: ptr8, tick: int):
     for i in range(38):
         root = (i * 23) % 32
         origin = 128 - ((32 - root) * (32 - root) >> 5)
         if i & 1:
             root = 127 - root
         size = 9 + (i * 11) % 14
+        bend = wake[((origin - size) >> 3) * 17 + (root >> 3)]
+        if root < 64:
+            bend = -bend
         for j in range(size):
             x = root + ((j * (wave[(i * 91 + j * 30 + tick * 7) & 1023] - 256)) >> 11)
+            x += (j * bend) >> 9
             y = origin - j
             if x > 0 and x < 127 and y < 128:
                 at = (y << 7) + x
@@ -879,7 +896,138 @@ def retire(i):
     spray(old.x, old.y, old.kind, 12, 12)
 
 
+@micropython.viper
+def push_water(
+    fx: ptr32, fy: ptr32, wake: ptr8, x: int, y: int, radius: int, power: int
+):
+    # The pressure band travels through the same grid as the tentacles and dust.
+    # The difference in squared radii approximates distance to the crest.
+    width = 24 * radius
+    for row in range(17):
+        dy = (row << 3) - y
+        for col in range(17):
+            dx = (col << 3) - x
+            diff = dx * dx + dy * dy - radius * radius
+            if diff < 0:
+                diff = -diff
+            i = row * 17 + col
+            wake[i] = (wake[i] * 3) >> 2
+            if diff < width:
+                force = ((width - diff) * power) // width
+                if (force >> 2) > wake[i]:
+                    wake[i] = force >> 2
+                vx = fx[i] + (dx * force) // (radius + 6)
+                vy = fy[i] + (dy * force) // (radius + 6)
+                if vx < 0:
+                    vx = 0
+                if vy < 0:
+                    vy = 0
+                if vx > 4095:
+                    vx = 4095
+                if vy > 4095:
+                    vy = 4095
+                fx[i] = vx
+                fy[i] = vy
+
+
+@micropython.viper
+def crest(pixels: ptr32, ink: ptr32, wave: ptr32, x: int, y: int, r: int, age: int):
+    # Broken, bending filaments of light. Before release the strands spiral in.
+    for i in range(256):
+        angle = i * 4
+        ripple = wave[(angle * 5 - age * 16) & 1023] - 256
+        ripple += (wave[(angle * 11 + age * 22) & 1023] - 256) >> 1
+        dist = r + ((ripple * (r + 24)) >> 13)
+        flicker = wave[(angle * 7 + age * 27) & 1023]
+        if age < 0:
+            if i & 7:
+                continue
+            angle += age * 14
+            dist += (flicker * -age) >> 9
+            shade = 61 + age * 2
+        else:
+            shade = 47 + (flicker >> 5) - age
+        dx = wave[(angle + 256) & 1023] - 256
+        dy = wave[angle & 1023] - 256
+        for strand in range(3):
+            level = shade - strand * 13
+            if level < 13:
+                break
+            px = x + ((dx * dist + 128) >> 8)
+            py = y + ((dy * dist + 128) >> 8)
+            if px >= 0 and px < 128 and py >= 0 and py < 128:
+                pixels[(py << 7) + px] = ink[level]
+            dist -= 1 + (flicker >> 8)
+
+
+class Surge:
+    """One bell gathers light and releases a pulse through the colony."""
+
+    def __init__(self, parent, total):
+        self.parent = parent
+        self.release = frame + 14
+        self.power = min(total, 6)
+        self.touched = [parent]
+        self.x, self.y = round(parent.x), round(parent.y)
+        self.radius = 0
+        parent.beat = self.release + 18
+
+    def advance(self):
+        age = frame - self.release
+        parent = self.parent
+        if age <= 0:
+            self.x, self.y = round(parent.x), round(parent.y)
+            parent.heat = (age + 15) * 0.16
+            parent.pulse = (age + 14) / 14
+        if age < 0:
+            self.radius = round(parent.r * 0.6) - age * 2
+            return
+        if age == 0:
+            parent.vx += math.sin(parent.tilt) * 19
+            parent.vy -= math.cos(parent.tilt) * 19
+            current(self.x, self.y, 0.8)
+            spray(self.x, self.y, parent.kind, 38, 36, -1)
+
+        self.radius = 6 + 4 * age
+        if frame % 2 == 0:
+            push_water(
+                FIELD_X,
+                FIELD_Y,
+                WAKE,
+                self.x,
+                self.y,
+                self.radius,
+                550 + 44 * self.power,
+            )
+        for animal in colony:
+            if animal in self.touched:
+                continue
+            dx, dy = animal.x - self.x, animal.y - self.y
+            distance = math.sqrt(dx * dx + dy * dy)
+            if distance <= self.radius + animal.r * 0.6:
+                self.touched.append(animal)
+                force = (36 + self.power * 2) / (
+                    (1 + distance * 0.014) * (distance + 1)
+                )
+                animal.vx += dx * force
+                animal.vy += dy * force
+                animal.pulse = 1.2
+                animal.heat = 2.4
+                animal.beat = frame + 14
+
+    def draw(self, pixels):
+        age = frame - self.release
+        ink = INK[self.parent.kind]
+        if -8 <= age < 9:
+            glow(pixels, self.x, self.y, 22, ink[36] & 0xFFFFFF, (9 - abs(age)) * 20)
+        crest(pixels, ink, SIN, self.x, self.y, self.radius, age)
+
+
+surge = None
+
+
 def feed(kind, phase, total):
+    global surge
     j = colony[kind]
     power = min(1.63, 0.48 + total / 27)
     if phase == 0:
@@ -899,21 +1047,15 @@ def feed(kind, phase, total):
         if j.charge >= 12 or getrandbits(2) == 0:
             hatch(j, 0.93 + power * 0.24)
             j.charge = 0
+    elif surge is None:
+        surge = Surge(j, total)
     else:
-        x, y = rnd(17, 111), rnd(20, 99)
-        current(x, y, 1.28 + min(total, 6) * 0.09)
-        spray(x, y, kind, 94, 48, -1)
-        for animal in colony:
-            dx, dy = animal.x - x, animal.y - y
-            d = math.sqrt(dx * dx + dy * dy)
-            if d < 50:
-                force = (1 - d / 50) * 22 / (d + 1)
-                animal.vx += force * dx
-                animal.vy += force * dy
-                animal.heat = max(animal.heat, 0.9 - d / 60)
+        # Closely spaced errors reinforce one wave so the scene stays readable.
+        surge.power = min(6, surge.power + total)
 
 
 def advance():
+    global surge
     if frame % 200 == 0:
         batch()
     while events and events[-1][0] <= frame:
@@ -921,6 +1063,12 @@ def advance():
         feed(kind, phase, total)
     if frame % 2 == 0:
         currents(FIELD_X, FIELD_Y, SIN, VORTEX, frame)
+    if surge is not None:
+        if frame - surge.release > 42:
+            surge = None
+            WAKE[:] = bytes(len(WAKE))
+        else:
+            surge.advance()
     for i in range(len(colony) - 1, -1, -1):
         j = colony[i]
         j.swim()
@@ -933,11 +1081,13 @@ def advance():
 
 def render(pixels):
     ocean(pixels, REEF, WATER, RAYS, SIN, frame)
-    habitat(pixels, DUST, SIN, FIELD_X, FIELD_Y, frame)
+    habitat(pixels, DUST, SIN, FIELD_X, FIELD_Y, WAKE, frame)
+    if surge is not None:
+        surge.draw(pixels)
     for i in range(len(colony) - 1, -1, -1):
         colony[i].draw(pixels)
     plankton(pixels, PARTICLES, PARENTS, PARTICLE_INK, FIELD_X, FIELD_Y, frame)
-    grass(pixels, SIN, frame)
+    grass(pixels, SIN, WAKE, frame)
 
 
 DIGITS = (
