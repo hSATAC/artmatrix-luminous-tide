@@ -8,3 +8,4 @@ __pycache__/
 config.json
 .env
 .env.*
+/luminous_tide.zip

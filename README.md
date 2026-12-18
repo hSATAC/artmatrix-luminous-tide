@@ -1,5 +1,7 @@
 # Luminous Tide
 
+[![CI](https://github.com/hSATAC/artmatrix-luminous-tide/actions/workflows/ci.yml/badge.svg)](https://github.com/hSATAC/artmatrix-luminous-tide/actions/workflows/ci.yml)
+
 By [Ash Wu(hSATAC)](https://github.com/hSATAC)
 
 Three luminous jellyfish drift through a living reef. This MicroPython and Viper plugin runs locally on a 128 × 128 Pimoroni Art Matrix with stock firmware v1.0.0. It works offline by default. An optional JSON feed lets you shape the scene with your own data.
@@ -12,7 +14,7 @@ This preview uses simulated counts. At 10 seconds, cyan rises from 3 to 3,000 an
 
 ## Install
 
-1. Download the source for this version and extract the [luminous_tide](luminous_tide/) folder.
+1. Extract the [luminous_tide](luminous_tide/) folder from the source archive or download `luminous_tide.zip` from a successful [CI run](https://github.com/hSATAC/artmatrix-luminous-tide/actions/workflows/ci.yml?query=branch%3Amain) and unzip it.
 2. Keep the display powered and connect its programming port to your computer using a USB data cable. Connect [Thonny](https://thonny.org/) to the board's existing MicroPython interpreter.
 3. Open **View → Files**. In the device pane, navigate to `/lib/plugins/`. In the computer pane, right-click **luminous_tide** and upload the whole folder. Leave the other plugins in place.
 4. Check the device paths below, then press **RESET**. Open the display's usual settings page and enable **Luminous Tide**. Allow time for the current rotation to reach it.
@@ -106,12 +108,17 @@ With direct levels, each valid response replaces pending effects. A wave already
 
 ## Verification
 
-Run the tests with Python and pytest. Use a matching build of mpy-cross for the optional ARM compilation check.
+CI checks formatting, runs the tests, validates the manifest and cross-compiles for the RP2350. A successful run provides the four-file install ZIP for 14 days. Tags such as `v0.3.0` must match the version in `package.json`.
+
+To check and package locally, use Python 3.14 with pytest and Ruff. The last command requires a matching build of mpy-cross.
 
 Version 0.3.0 was installed on a Pimoroni Art Matrix. Counts mode was tested with the Unix port of MicroPython and local HTTP and HTTPS servers. Its frame rate on hardware is still unmeasured.
 
 ```sh
-python -m pytest -q tests/test_luminous_tide.py
+ruff check .
+ruff format --check .
+python -m pytest -q
+python -m tools.package
 mpy-cross -march=armv7emsp -o /tmp/luminous_tide.mpy luminous_tide/__init__.py
 ```
 
