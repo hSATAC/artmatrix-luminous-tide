@@ -6,11 +6,11 @@ By [Ash Wu(hSATAC)](https://github.com/hSATAC)
 
 Three luminous jellyfish drift through a living reef. This MicroPython and Viper plugin runs locally on a 128 × 128 Pimoroni Art Matrix with stock firmware v1.0.0. It works offline by default. An optional JSON feed lets you shape the scene with your own data.
 
-[![A cyan wave rolls through the reef, followed by an orange wave as the jellyfish multiply and settle](media/luminous-tide.gif)](https://raw.githubusercontent.com/hSATAC/artmatrix-luminous-tide/main/media/luminous-tide.mp4)
+[![Three jellyfish drift in deep blue water. A cyan wave sweeps through the reef, ribbons of plankton light up and the water darkens again.](media/luminous-tide.gif)](https://raw.githubusercontent.com/hSATAC/artmatrix-luminous-tide/v0.4.0/media/luminous-tide.mp4)
 
-[Watch the full 50-second simulation at 20 FPS (MP4)](https://raw.githubusercontent.com/hSATAC/artmatrix-luminous-tide/main/media/luminous-tide.mp4)
+The 20-second loop shows a quiet reef swelling into a luminous tide and settling again. Both previews use simulated counts rendered by the plugin at 20 FPS.
 
-This preview uses simulated counts. At 10 seconds, cyan rises from 3 to 3,000 and sends a wave across the reef. At 20 seconds, orange jumps from 2 to 23 and sends its own wave, even as cyan stays near 3,000. At 30 seconds, activity drops and the young keep drifting.
+[Watch the 80-second simulation (MP4)](https://raw.githubusercontent.com/hSATAC/artmatrix-luminous-tide/v0.4.0/media/luminous-tide.mp4) to see all four tides. Daylight returns at 0:20, the currents strengthen at 0:40 and two streams of glowing plankton appear after 1:00.
 
 ## Install
 
@@ -138,6 +138,7 @@ Use the MicroPython revision pinned in the [firmware build script](https://githu
 
 | Version | What changed |
 | --- | --- |
+| [v0.4.0](https://github.com/hSATAC/artmatrix-luminous-tide/tree/v0.4.0) | An optional tide changes the light, currents and hatch rate across the reef. Glowing plankton drift in ribbons at high tide. |
 | [v0.3.0](https://github.com/hSATAC/artmatrix-luminous-tide/tree/v0.3.0) | Automatic scaling for raw counts and continuous activity between polls |
 | [v0.2.0](https://github.com/hSATAC/artmatrix-luminous-tide/tree/v0.2.0) | Optional JSON feed with direct controls and offline fallback |
 | [v0.1.1](https://github.com/hSATAC/artmatrix-luminous-tide/tree/v0.1.1) | Waves that travel through the jellyfish, fish and sea grass |
