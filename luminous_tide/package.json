@@ -1,8 +1,8 @@
 {
   "name": "Luminous Tide",
-  "version": "0.1.1",
-  "hash": "c5608eba9b59",
-  "description": "Bioluminescent jellyfish drifting in a living reef",
+  "version": "0.2.0",
+  "hash": "cd9f99bef230",
+  "description": "Glowing jellyfish with random motion or a custom JSON feed",
   "author": "Ash Wu(hSATAC)",
   "category": "Visualisations",
   "requires_internet": false,

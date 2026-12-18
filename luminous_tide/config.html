@@ -1,9 +1,42 @@
+<div style="display:flex; align-items:center; gap:1rem; margin-bottom:1.25rem">
+  <img src="/thumbnail/{{ plugin }}" width="64" height="64" alt="" style="border-radius:6px; image-rendering:pixelated">
+  <div>By Ash Wu(hSATAC)
+    <small><a href="https://github.com/hSATAC" target="_blank" rel="noopener noreferrer">github.com/hSATAC</a></small>
+  </div>
+</div>
+
 <form method="post" action="/config?plugin={{ plugin }}" data-autosave>
-  <fieldset>
-    <legend>Playback</legend>
-    <label>
-      <input type="checkbox" name="show_fps" {{ "checked" if placeholder.show_fps else "" }}>
-      Show FPS
-    </label>
-  </fieldset>
+  <label>JSON URL (optional)
+    <small>Leave blank for random motion. If a request fails, the colony moves at random until the next valid response. Use a trusted HTTP or HTTPS URL without secrets.</small>
+    <input type="url" name="data_url" value="{{ placeholder.url_value }}" placeholder="https://example.org/tide.json"
+           pattern="https?://.+" maxlength="512" spellcheck="false" autocomplete="off" autocapitalize="none">
+  </label>
+  <label>Poll interval (seconds)
+    <small>From 1 to 3600 seconds. Only used while the scene is visible and a URL is set.</small>
+    <input type="number" name="poll_seconds" value="{{ placeholder.poll_seconds }}" min="1" max="3600" step="1" required>
+  </label>
+  <label>
+    <input type="checkbox" name="show_fps" {{ "checked" if placeholder.show_fps else "" }}>
+    Show FPS
+  </label>
 </form>
+
+<details open>
+  <summary>JSON format and effects</summary>
+  <p>Each response controls one or more jellyfish. Use whole numbers from 0 to 100. Higher values give stronger effects. Omitted effects count as zero.</p>
+  <pre style="background:var(--surface); padding:0.75rem; border-radius:6px; overflow:auto">{
+  <span style="color:#56efef">"cyan"</span>: {
+    "gather": 70,
+    "current": 30
+  },
+  <span style="color:#ffad65">"orange"</span>: {"bloom": 50},
+  <span style="color:#e2a1ff">"violet"</span>: {"wave": 80}
+}</pre>
+  <ul>
+    <li><code>gather</code> draws glowing plankton toward the jellyfish.</li>
+    <li><code>current</code> stirs the water and makes the jellyfish pulse.</li>
+    <li><code>bloom</code> releases sparks and can hatch a baby.</li>
+    <li><code>wave</code> sends a ripple through the colony. The strongest wave wins.</li>
+  </ul>
+  <small>Return HTTP 200 with up to 4 KiB of JSON and at least one effect. Each poll triggers the effects again. Set an effect to 0 to let it fade.</small>
+</details>

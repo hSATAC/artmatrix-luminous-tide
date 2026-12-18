@@ -1,4 +1,4 @@
-"""Luminous Tide. A self-contained 128 x 128 Art Matrix scene."""
+"""Luminous Tide. A 128 x 128 jellyfish colony with an optional JSON feed."""
 
 import math
 import time
@@ -9,7 +9,19 @@ import micropython
 from micropython import const
 from plugin_config import plugin_config
 
-show_fps = plugin_config("luminous_tide", {"show_fps": False})["show_fps"]
+settings = plugin_config(
+    "luminous_tide", {"show_fps": False, "data_url": "", "poll_seconds": 10}
+)
+show_fps = settings["show_fps"]
+data_url = settings["data_url"].strip() if isinstance(settings["data_url"], str) else ""
+# The firmware template evaluates attributes without escaping them.
+url_value = (
+    data_url.replace("&", "&amp;")
+    .replace('"', "&quot;")
+    .replace("<", "&lt;")
+    .replace(">", "&gt;")
+)
+poll_seconds = max(1, min(3600, settings["poll_seconds"]))
 FRAME_MS = const(50)
 MAX_JELLIES = const(12)
 OPAQUE = const(-16777216)  # 0xff000000 in a signed 32-bit register
@@ -848,19 +860,20 @@ events = []
 
 
 def batch():
+    # Generate a loose sequence of feeding, swimming and spawning.
     peak = getrandbits(8) % 3
     rush = rnd(0.66, 1.24)
     for k, average in enumerate((20, 7, 8)):
         volume = average * rush * (rnd(1.35, 2.25) if k == peak else rnd(0.48, 1.09))
-        queued = round(volume * rnd(0.68, 1.32))
-        started = round(volume * rnd(0.7, 1.4))
-        finished = round(volume * rnd(0.7, 1.32))
-        failed = round(
-            finished * (rnd(0.12, 0.26) if getrandbits(3) == 0 else rnd(0, 0.063))
+        gather = round(volume * rnd(0.68, 1.32))
+        flow = round(volume * rnd(0.7, 1.4))
+        energy = round(volume * rnd(0.7, 1.32))
+        wave = round(
+            energy * (rnd(0.12, 0.26) if getrandbits(3) == 0 else rnd(0, 0.063))
         )
-        colony[k].target = clamp(7.5 + (3.9 * started + queued) / average, 9, 18.6)
+        colony[k].target = clamp(7.5 + (3.9 * flow + gather) / average, 9, 18.6)
         start = frame + 1 + getrandbits(7)
-        for phase, total in enumerate((queued, started, finished - failed, failed)):
+        for phase, total in enumerate((gather, flow, energy - wave, wave)):
             if total:
                 when = (
                     frame + int(rnd(20, 194))
@@ -869,6 +882,128 @@ def batch():
                 )
                 events.append((when, k, phase, total))
     events.sort(reverse=True)
+
+
+def endpoint(url):
+    scheme, sep, rest = url.partition("://")
+    scheme = scheme.lower()
+    if not sep or scheme not in ("http", "https") or len(url) > 512:
+        raise ValueError("Expected an HTTP or HTTPS URL")
+    if "#" in url or any(ord(c) < 33 or ord(c) > 126 for c in url):
+        raise ValueError("Use a URL without spaces or fragments")
+    address, query, params = rest.partition("?")
+    authority, _, path = address.partition("/")
+    host, colon, number = authority.partition(":")
+    allowed = "abcdefghijklmnopqrstuvwxyz0123456789-._"
+    if not host or any(c not in allowed for c in host.lower()):
+        raise ValueError("Expected a hostname or IPv4 address")
+    secure = scheme == "https"
+    port = 443 if secure else 80
+    if colon:
+        if not number.isdigit() or len(number) > 5 or not 1 <= int(number) <= 65535:
+            raise ValueError("Invalid port")
+        port = int(number)
+    return host, port, secure, "/" + path + query + params
+
+
+COLOURS = ("cyan", "orange", "violet")
+EFFECTS = ("gather", "current", "bloom", "wave")
+WAVE_FRAMES = const(43)
+
+
+def levels(data):
+    """Validate the whole sample before changing any part of the scene."""
+    if not isinstance(data, dict):
+        raise ValueError("Expected a JSON object")
+    found = False
+    result = []
+    for name in COLOURS:
+        group = data.get(name, {})
+        if not isinstance(group, dict):
+            raise ValueError("Expected an object for each colour")
+        row = []
+        for effect in EFFECTS:
+            value = group.get(effect, 0)
+            if type(value) is not int or not 0 <= value <= 100:
+                raise ValueError("Expected an integer from 0 to 100")
+            found = found or effect in group
+            row.append(value)
+        result.append(row)
+    if not found:
+        raise ValueError("Missing colour or effect")
+    return result
+
+
+def apply_sample(sample):
+    # Each response replaces pending activity. Leave the live swimmers alone.
+    events.clear()
+    strongest = 0
+    source = 0
+    for k, row in enumerate(sample):
+        colony[k].target = 9 + 0.02 * row[0] + 0.075 * row[1]
+        # Spread the small effects out so they do not fire in lockstep.
+        for phase, limit in enumerate((18, 31, 31)):
+            if row[phase]:
+                delay = int(rnd(0, min(50, poll_seconds * 15)))
+                strength = (row[phase] * limit + 99) // 100
+                events.append((frame + delay, k, phase, strength))
+        if row[3] > strongest:
+            source, strongest = k, row[3]
+    if strongest:
+        # Finish the previous wave without letting it swallow a new colour.
+        when = frame if surge is None else max(frame, surge.release + WAVE_FRAMES)
+        events.append((when, source, 3, (strongest * 6 + 99) // 100))
+    events.sort(reverse=True)
+
+
+client = None
+if data_url:
+    try:
+        host, port, secure, path = endpoint(data_url)
+    except ValueError as error:
+        print("Luminous Tide using random motion:", error)
+    else:
+        import fetch
+
+        client = fetch.AsyncFetch(
+            host, port=port, use_tls=secure, max_bytes=4096, timeout=4
+        )
+
+last_poll = None
+fetching = False
+next_random = 0 if client is None else None
+
+
+def poll(now):
+    global last_poll, fetching, next_random
+    elapsed = time.ticks_diff(now, last_poll) if last_poll is not None else None
+    try:
+        if not fetching:
+            if elapsed is not None and 0 <= elapsed < poll_seconds * 1000:
+                return
+            client.fetch(path, headers={"Accept": "application/json"})
+            last_poll = now
+            fetching = True
+        elif elapsed < 0 or elapsed >= 8000:
+            # The firmware timeout only covers inactivity between reads.
+            raise OSError("Sample expired")
+        state = client.update()
+        if state == fetch.AsyncFetch.FETCHING:
+            return
+        if state != fetch.AsyncFetch.DONE:
+            raise ValueError("Incomplete response")
+        sample = levels(client.to_json())
+    except (OSError, ValueError, TypeError, IndexError, fetch.HTTPException) as error:
+        client.reset()
+        last_poll = time.ticks_ms()
+        if next_random is None:
+            print("Luminous Tide using random motion:", type(error).__name__)
+            events.clear()
+            next_random = frame
+    else:
+        apply_sample(sample)
+        next_random = None
+    fetching = False
 
 
 def hatch(parent, power):
@@ -1050,25 +1185,25 @@ def feed(kind, phase, total):
     elif surge is None:
         surge = Surge(j, total)
     else:
-        # Closely spaced errors reinforce one wave so the scene stays readable.
+        # Closely spaced pulses reinforce one wave so the scene stays readable.
         surge.power = min(6, surge.power + total)
 
 
 def advance():
-    global surge
-    if frame % 200 == 0:
+    global surge, next_random
+    if surge is not None and frame - surge.release >= WAVE_FRAMES:
+        surge = None
+        WAKE[:] = bytes(len(WAKE))
+    if next_random is not None and frame >= next_random:
         batch()
+        next_random = frame + 200
     while events and events[-1][0] <= frame:
         _, kind, phase, total = events.pop()
         feed(kind, phase, total)
     if frame % 2 == 0:
         currents(FIELD_X, FIELD_Y, SIN, VORTEX, frame)
     if surge is not None:
-        if frame - surge.release > 42:
-            surge = None
-            WAKE[:] = bytes(len(WAKE))
-        else:
-            surge.advance()
+        surge.advance()
     for i in range(len(colony) - 1, -1, -1):
         j = colony[i]
         j.swim()
@@ -1144,6 +1279,8 @@ def update():
         if fps_ms >= 1000:
             fps = min(99, (1000 * fps_count + fps_ms // 2) // fps_ms)
             fps_ms = fps_count = 0
+    if client is not None:
+        poll(now)
     advance()
     pixels = memoryview(screen)
     render(pixels)

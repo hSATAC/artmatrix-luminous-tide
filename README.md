@@ -4,7 +4,7 @@
 
 By [Ash Wu(hSATAC)](https://github.com/hSATAC)
 
-An offline MicroPython and Viper plugin for a 128 × 128 Pimoroni Art Matrix running stock firmware v1.0.0. It needs no network service, SD card or firmware change.
+Three luminous jellyfish drift through a living reef. This MicroPython and Viper plugin runs locally on a 128 × 128 Pimoroni Art Matrix with stock firmware v1.0.0. It works offline by default. An optional JSON feed lets you shape the scene with your own data.
 
 ## Install
 
@@ -25,19 +25,44 @@ The [stock plugin loader](https://github.com/pimoroni/artmatrix/blob/main/docs/p
 
 ## Try it
 
-Every ten seconds, a fresh mix of activity draws plankton toward the adults, stirs the current and helps young jellyfish hatch. The three adults persist and up to nine young can coexist.
+Leave **JSON URL** blank to start with a random reef. Every ten seconds of animation the colony gets a fresh mix of activity. Three adults persist and up to nine young can coexist.
 
-Before a wave, one adult contracts and gathers light for 14 frames (0.7 seconds at 20 FPS). It releases a wave in its own color. Nearby jellyfish flash and recoil first, followed by more distant ones. The moving water sways tentacles and sea grass, scatters fish and lights up plankton. Pulses during the same wave add to its strength up to a limit.
+Watch for an adult gathering light for 14 frames (0.7 seconds at 20 FPS). It releases a wave in its own colour. Nearby jellyfish flash and recoil first, followed by more distant ones. The moving water sways tentacles and sea grass, scatters fish and lights up plankton.
 
 For an unobstructed trial, let the scene run for a minute. Tap its name or thumbnail in the display settings to turn on **Show FPS**. After the first second the two digits at the lower left report rendered frames per second, rounded over roughly one second. The cap is 20 FPS. Watch the number during particle bursts and compare with steady swimming. The LED scan rate is separate.
 
-Changing a setting saves the configuration and reloads the scene. Animation state stays in RAM, with no per-frame or per-batch file writes. While another plugin is showing, the simulation pauses. To stop it, toggle it off in the display settings.
+Changing a setting saves the configuration and reloads the scene. Animation state and JSON responses stay in RAM. The [stock fetcher](https://github.com/pimoroni/artmatrix/blob/v1.0.0/modules/python/fetch.py) can save a new or changed DNS address to flash. A DNS lookup can briefly stall playback. Polling and animation pause while another plugin is showing.
+
+## Optional JSON feed
+
+Open **Luminous Tide** in the display settings. Enter an HTTP or HTTPS URL that the board can reach and set **Poll interval (seconds)** to a whole number from 1 to 3600. The default is 10. You can use a hostname or IPv4 address, an optional port, a path and a query string. Use a trusted endpoint with no secrets. The display stores the URL in its settings and the [stock TLS client](https://github.com/pimoroni/artmatrix/blob/v1.0.0/modules/python/fetch.py#L282-L288) skips certificate verification.
+
+Respond to a GET request with HTTP 200 and up to 4 KiB of JSON. For example, this sample draws plankton toward the cyan jellyfish, stirs the water, gives the orange jellyfish a chance to spawn and sends a violet wave across the reef.
+
+```json
+{
+  "cyan": {"gather": 70, "current": 30},
+  "orange": {"bloom": 50},
+  "violet": {"wave": 80}
+}
+```
+
+Each colour accepts any combination of the four effects. Include at least one recognised effect. Use whole numbers from 0 to 100, with higher numbers giving stronger effects. Missing effects count as zero.
+
+| Effect | What changes |
+| --- | --- |
+| `gather` | Draws more glowing plankton toward the adult and increases its size. |
+| `current` | Stirs a stronger current, makes the adult pulse and increases its size. |
+| `bloom` | Releases sparks and adds energy toward hatching a baby of the same colour. |
+| `wave` | Sends a wave through the colony. Only the strongest colour launches a wave per response. |
+
+Each valid response replaces pending effects. A wave already in motion finishes first. A constant value triggers the effect again on every poll. For a single pulse, return a positive value once, then return zero. For example, `{"cyan":{"wave":0}}` keeps the reef swimming quietly. A timeout, a failed request, an oversized body or invalid data switches the colony to random activity until the next valid response. Clear the URL to stop polling.
 
 ## Verification
 
 Run the tests with Python and pytest. Use a matching build of mpy-cross for the optional ARM compilation check.
 
-Version 0.1.0 ran on an Art Matrix. The wave in 0.1.1 has been tested on the Unix port of MicroPython with a simulated clock. Its frame rate on hardware is still unmeasured. Offline checks cover frame timing, screen swaps, synthetic events, wave propagation and recovery, bounds and the FPS option.
+Version 0.1.0 ran on an Art Matrix. The revised wave and optional feed in 0.2.0 have been exercised with the Unix port of MicroPython, including local HTTP and HTTPS servers. The frame rate of this revision on hardware is still unmeasured.
 
 ```sh
 python -m pytest -q tests/test_luminous_tide.py
@@ -50,5 +75,6 @@ Use the MicroPython revision pinned in the [firmware build script](https://githu
 
 | Version | What changed |
 | --- | --- |
+| [v0.2.0](https://github.com/hSATAC/artmatrix-luminous-tide/tree/v0.2.0) | Optional JSON feed with direct controls and offline fallback |
 | [v0.1.1](https://github.com/hSATAC/artmatrix-luminous-tide/tree/v0.1.1) | Waves that travel through the jellyfish, fish and sea grass |
 | [v0.1.0](https://github.com/hSATAC/artmatrix-luminous-tide/tree/v0.1.0) | Offline reef with three adult jellyfish and up to nine young |

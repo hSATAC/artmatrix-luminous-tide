@@ -1,9 +1,13 @@
 """Run the stock plugin without board I/O. Viper loops also work as plain Python."""
 
+import html
+import json
 import random
+import re
 import sys
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
+from typing import ClassVar
 
 import pytest
 
@@ -22,17 +26,48 @@ class Surface(list):
         super().__setitem__(index, value & 0xFFFFFFFF)
 
 
-@pytest.fixture
-def tide(monkeypatch):
+def load_scene(monkeypatch, **settings):
     clock = SimpleNamespace(ms=PERIOD - 30)
+
+    class Fetch:
+        DONE, FETCHING = 2, 1
+        calls: ClassVar[list] = []
+        responses: ClassVar[list] = []
+
+        def __init__(self, host, port=None, use_tls=True, **options):
+            self.server = host, port, use_tls
+            self.limit = options["max_bytes"]
+
+        def fetch(self, path, **kwargs):
+            assert not kwargs.get("file") and not kwargs.get("blocking")
+            self.calls.append((*self.server, path))
+
+        def update(self):
+            self.reply = self.responses.pop(0)
+            if isinstance(self.reply, Exception):
+                raise self.reply
+            if self.reply is None:
+                return self.FETCHING
+            if len(self.reply) > self.limit:
+                raise ValueError("Response too large")
+            return self.DONE
+
+        def to_json(self):
+            return json.loads(self.reply)
+
+        def reset(self):
+            self.reply = None
+
+    clock.http = Fetch
     modules = {
+        "fetch": {"AsyncFetch": Fetch, "HTTPException": ConnectionError},
         "time": {
             "ticks_ms": lambda: clock.ms % PERIOD,
             "ticks_diff": lambda a, b: (a - b + PERIOD // 2) % PERIOD - PERIOD // 2,
         },
         "random": {"getrandbits": random.Random(17).getrandbits},
         "micropython": {"const": int, "viper": lambda fn: fn},
-        "plugin_config": {"plugin_config": lambda _, defaults: defaults},
+        "plugin_config": {"plugin_config": lambda _, defaults: defaults | settings},
     }
     ns = {
         "screen": Surface(),
@@ -48,6 +83,163 @@ def tide(monkeypatch):
             patch.setitem(sys.modules, name, shim)
         exec(compile(source, "luminous_tide", "exec"), ns)
     return ns, clock
+
+
+@pytest.fixture
+def tide(monkeypatch):
+    return load_scene(monkeypatch)
+
+
+def step(scene, clock, elapsed=50):
+    clock.ms = (clock.ms + elapsed) % PERIOD
+    scene["update"]()
+
+
+def test_no_address_plays_randomly_without_requests(tide):
+    scene, clock = tide
+    scene["update"]()
+    assert scene["events"] and not clock.http.calls
+
+
+def test_settings_example_is_a_working_sample(tide):
+    scene, _ = tide
+    page = (PLUGIN / "config.html").read_text()
+    example = re.search(r"<pre[^>]*>(.*?)</pre>", page, re.DOTALL)
+    assert example
+    data = json.loads(html.unescape(re.sub(r"<[^>]*>", "", example[1])))
+    assert scene["levels"](data) == [[70, 30, 0, 0], [0, 0, 50, 0], [0, 0, 0, 80]]
+
+
+def test_saved_url_is_safe_for_a_double_quoted_attribute(monkeypatch):
+    url = 'https://ocean.test/?a=4&b="><tag>'
+    scene, _ = load_scene(monkeypatch, data_url=url)
+    assert scene["url_value"] == "https://ocean.test/?a=4&amp;b=&quot;&gt;&lt;tag&gt;"
+
+
+@pytest.mark.parametrize(("saved", "actual"), [(-1, 1), (43, 43), (86400, 3600)])
+def test_poll_seconds_stay_in_the_form_range(monkeypatch, saved, actual):
+    scene, _ = load_scene(monkeypatch, poll_seconds=saved)
+    assert scene["poll_seconds"] == actual
+
+
+def test_poll_interval_spans_clock_wrap_without_overlapping_requests(monkeypatch):
+    scene, clock = load_scene(
+        monkeypatch, data_url=" http://lamp.local:8123/tide?v=1&n=2 ", poll_seconds=3
+    )
+    clock.http.responses.extend(
+        [None, '{"cyan":{"wave":85}}', '{"orange":{"wave":75}}']
+    )
+    scene["update"]()
+    step(scene, clock, 50)
+    assert scene["surge"].parent is scene["colony"][0]
+    step(scene, clock, 2900)
+    assert clock.http.calls == [("lamp.local", 8123, False, "/tide?v=1&n=2")]
+    step(scene, clock)
+    assert len(clock.http.calls) == 2
+
+
+def test_zero_value_beats_random_batches_until_the_next_poll(monkeypatch):
+    scene, clock = load_scene(
+        monkeypatch, data_url="https://ocean.test", poll_seconds=60
+    )
+    clock.http.responses.append('{"orange":{"current":0}}')
+    scene["update"]()
+    assert clock.http.calls == [("ocean.test", 443, True, "/")]
+    scene["frame"] = 200
+    step(scene, clock, 10000)
+    assert not scene["events"] and scene["surge"] is None
+
+
+def test_stalled_request_expires_without_starting_another(monkeypatch):
+    scene, clock = load_scene(
+        monkeypatch, data_url="https://ocean.test", poll_seconds=1
+    )
+    clock.http.responses.extend([None, None, None])
+    scene["update"]()
+    step(scene, clock, 2000)
+    assert len(clock.http.calls) == 1
+    step(scene, clock, 6500)
+    assert scene["events"] and len(clock.http.calls) == 1
+
+
+def test_first_live_wave_survives_a_random_wave_already_in_flight(monkeypatch):
+    scene, clock = load_scene(
+        monkeypatch, data_url="https://ocean.test", poll_seconds=1
+    )
+    clock.http.responses.extend([OSError(), '{"violet":{"wave":80}}'])
+    scene["update"]()
+    scene["feed"](0, 3, 1)
+    step(scene, clock, 1000)
+    assert scene["surge"].parent is scene["colony"][0]
+    for _ in range(60):
+        scene["frame"] += 1
+        scene["advance"]()
+    assert scene["surge"].parent is scene["colony"][2]
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        OSError("timeout"),
+        ConnectionError("HTTP 503"),
+        "x" * 4097,
+        "{",
+        "[]",
+        "{}",
+        '{"unknown":{"wave":50}}',
+        '{"orange":42}',
+        '{"violet":{"wave":true}}',
+        '{"cyan":{"wave":50},"orange":{"current":101}}',
+        '{"orange":{"current":-1}}',
+    ],
+)
+def test_bad_reply_falls_back_then_recovers(monkeypatch, failure):
+    scene, clock = load_scene(monkeypatch, data_url="https://ocean.test/feed")
+    clock.http.responses.extend(
+        ['{"cyan":{"gather":0}}', failure, '{"violet":{"wave":80}}']
+    )
+    scene["update"]()
+    step(scene, clock, 10000)
+    assert scene["events"] and scene["surge"] is None
+    step(scene, clock, 10000)
+    assert scene["surge"].parent is scene["colony"][2]
+    assert not scene["events"]
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "  ",
+        "file:///data",
+        "http://",
+        "https://user:key@host/feed",
+        "http://host:65536/",
+        "http://host/feed\r\nX: 1",
+    ],
+)
+def test_invalid_address_stays_offline(monkeypatch, url):
+    scene, clock = load_scene(monkeypatch, data_url=url)
+    scene["update"]()
+    assert scene["events"] and not clock.http.calls
+
+
+def test_each_colour_controls_its_own_effects(monkeypatch):
+    scene, clock = load_scene(monkeypatch, data_url="https://ocean.test")
+    clock.http.responses.append(
+        '{"cyan":{"gather":70,"current":30},"orange":{"bloom":50},"violet":{"wave":80}}'
+    )
+    actions = []
+    scene["feed"] = lambda kind, phase, amount: actions.append((kind, phase, amount))
+    scene["update"]()
+    for _ in range(60):
+        scene["frame"] += 1
+        scene["advance"]()
+    assert {(k, p) for k, p, strength in actions if strength > 0} == {
+        (0, 0),
+        (0, 1),
+        (1, 2),
+        (2, 3),
+    }
 
 
 def test_first_frame_is_opaque_with_all_three_species(tide):
