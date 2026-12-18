@@ -1050,8 +1050,42 @@ next_random = 0 if client is None else None
 count_feed = None
 
 
+# Optional, slow whole-reef motion shared by all three colours.
+NORMAL_TIDE = const(40)
+tide = 40.0
+tide_target = NORMAL_TIDE
+
+
+def accept_feed(data):
+    global next_random, count_feed, tide_target
+    counts = isinstance(data, dict) and "counts" in data
+    sample = levels(data["counts"] if counts else data, counts)
+    target = data.get("tide", NORMAL_TIDE)
+    if type(target) is not int or not 0 <= target <= 100:
+        raise ValueError("Tide must be a whole number from 0 to 100")
+    tide_target = target
+    if counts:
+        if next_random is not None or count_feed is None:
+            events.clear()
+        if count_feed is None:
+            count_feed = CountFeed()
+        count_feed.accept(data["counts"], sample)
+    else:
+        count_feed = None
+        apply_sample(sample)
+    next_random = None
+
+
+def random_motion():
+    global next_random, tide_target
+    tide_target = NORMAL_TIDE
+    if next_random is None:
+        events.clear()
+        next_random = frame
+
+
 def poll(now):
-    global last_poll, fetching, next_random, count_feed
+    global last_poll, fetching
     elapsed = time.ticks_diff(now, last_poll) if last_poll is not None else None
     try:
         if not fetching:
@@ -1068,27 +1102,13 @@ def poll(now):
             return
         if state != fetch.AsyncFetch.DONE:
             raise ValueError("Incomplete response")
-        data = client.to_json()
-        counts = isinstance(data, dict) and "counts" in data
-        sample = levels(data["counts"] if counts else data, counts)
+        accept_feed(client.to_json())
     except (OSError, ValueError, TypeError, IndexError, fetch.HTTPException) as error:
         client.reset()
         last_poll = time.ticks_ms()
         if next_random is None:
             print("Luminous Tide using random motion:", type(error).__name__)
-            events.clear()
-            next_random = frame
-    else:
-        if counts:
-            if next_random is not None or count_feed is None:
-                events.clear()
-            if count_feed is None:
-                count_feed = CountFeed()
-            count_feed.accept(data["counts"], sample)
-        else:
-            count_feed = None
-            apply_sample(sample)
-        next_random = None
+        random_motion()
     fetching = False
 
 
@@ -1276,7 +1296,8 @@ def feed(kind, phase, total):
 
 
 def advance():
-    global surge, next_random
+    global surge, next_random, tide
+    tide += (tide_target - tide) * 0.032
     if surge is not None and frame - surge.release >= WAVE_FRAMES:
         surge = None
         WAKE[:] = bytes(len(WAKE))

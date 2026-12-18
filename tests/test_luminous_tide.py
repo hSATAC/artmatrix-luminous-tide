@@ -490,3 +490,30 @@ def test_auto_wave_needs_a_real_jump_and_time_to_recover(monkeypatch):
             assert scene["surge"].parent is scene["colony"][1]
         else:
             assert scene["surge"] is None
+
+
+@pytest.mark.parametrize("value", [-1, 101, True, "90", 50.5])
+def test_bad_tide_rejects_the_entire_sample(monkeypatch, value):
+    scene, clock = load_scene(monkeypatch, data_url="http://test")
+    clock.http.responses.append(json.dumps({"counts": {"cyan": 9}, "tide": value}))
+    step(scene, clock)
+    assert scene["next_random"] is not None
+    assert scene["count_feed"] is None
+
+
+def test_tide_rises_and_recedes_across_modes(monkeypatch):
+    scene, clock = load_scene(monkeypatch, data_url="http://test")
+    clock.http.responses.append('{"tide":100,"counts":{"orange":4}}')
+    step(scene, clock)
+    assert 40 < scene["tide"] < 45
+    for _ in range(150):
+        scene["advance"]()
+        scene["frame"] += 1
+    assert scene["tide"] > 97
+    clock.http.responses.append('{"tide":0,"cyan":{"current":60}}')
+    step(scene, clock, 10000)
+    assert scene["tide"] > 95
+    assert scene["tide_target"] == 0
+    clock.http.responses.append("broken")
+    step(scene, clock, 10000)
+    assert scene["tide_target"] == 40
