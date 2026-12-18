@@ -571,5 +571,18 @@ def test_bioluminescence_bends_with_the_live_current_and_leaves_the_reef_intact(
     assert not any(paint(still, 0))
     lit = paint(still, 20)
     assert sum(bool(c) for c in lit) > 200
-    assert not any(c and rock for c, rock in zip(lit, scene["REEF"], strict=True))
+    assert not any(
+        c and (rock >> 24) for c, rock in zip(lit, scene["REEF"], strict=True)
+    )
     assert lit != paint([2200] * 289, 20)
+
+
+def test_reef_lookup_preserves_open_water_depth_and_opaque_coral(tide):
+    scene, _ = tide
+    rocks = [0] * 16384
+    rocks[100] = 0xFF0763FA
+    lookup = rocks.copy()
+    scene["map_depth"](lookup)
+    for i, rock in enumerate(rocks):
+        x, y = i % 128, i // 128
+        assert lookup[i] == (rock or min(127, y + abs(x - 58) // 4) * 16)

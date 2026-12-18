@@ -139,7 +139,25 @@ def seawater():
     return lut
 
 
+@micropython.viper
+def map_depth(rocks: ptr32):
+    # Store a water table offset in each transparent pixel. Coral keeps
+    # its opaque alpha byte so the same array is also the occlusion mask.
+    for y in range(128):
+        for x in range(128):
+            at = (y << 7) + x
+            if rocks[at] == 0:
+                d = x - 58
+                if d < 0:
+                    d = -d
+                depth = y + (d >> 2)
+                if depth > 127:
+                    depth = 127
+                rocks[at] = depth << 4
+
+
 reef()
+map_depth(REEF)
 BASE_WATER = seawater()
 WATER = BASE_WATER[:]
 
@@ -199,14 +217,8 @@ def ocean(pixels: ptr32, rocks: ptr32, lut: ptr32, rays: ptr8, wave: ptr32, tick
         for x in range(128):
             at = (y << 7) + x
             color = rocks[at]
-            if color == 0:
-                d = x - 58
-                if d < 0:
-                    d = -d
-                depth = y + (d >> 2)
-                if depth > 127:
-                    depth = 127
-                color = lut[(depth << 4) + rays[origin >> 8]]
+            if color >> 24 == 0:
+                color = lut[color + rays[origin >> 8]]
             pixels[at] = color
             origin += step
     for y in range(8):
@@ -524,6 +536,7 @@ class Jelly:
         self.depth = y
         self.tilt = self.aim = tilt
         self.age = self.charge = 0
+        self.repel_x = self.repel_y = 0.0
         self.life = 260 + getrandbits(8)
         self.phase = getrandbits(10)
         self.pulse = rnd(0, 0.4)
@@ -553,7 +566,7 @@ class Jelly:
                 nodes[idx] = 65536 + x + offset + (sway * size >> 10)
                 nodes[idx + 1] = 65536 + y + (size * 2 * i) // steps
 
-    def swim(self):
+    def swim(self, slot):
         self.age += 1
         self.r += (self.target - self.r) * 0.013
         self.heat *= 0.941
@@ -580,17 +593,23 @@ class Jelly:
         # Young spread into deeper water as the surface gets crowded.
         if not self.adult and tide_level > 40:
             ay += (self.depth + 12 - self.y) * ((tide_level - 40) * 0.005)
-        for other in colony:
-            if other is self or (self.adult and not other.adult):
-                continue
-            dx, dy = self.x - other.x, self.y - other.y
-            space = 1.25 * (self.r + other.r) + (10 if self.adult else 1)
-            d2 = dx * dx + dy * dy
-            if 0 < d2 < space * space:
-                d = math.sqrt(d2)
-                push = (space - d) * (1.6 if self.adult else 0.97) / d
-                ax += dx * push
-                ay += dy * push
+        # Neighbours move only a few pixels in three frames. Stagger the
+        # pair checks for young, but integrate motion and wake every frame.
+        if self.adult or len(colony) < 7 or (frame + slot) % 3 == 0:
+            self.repel_x = self.repel_y = 0.0
+            for other in colony:
+                if other is self or (self.adult and not other.adult):
+                    continue
+                dx, dy = self.x - other.x, self.y - other.y
+                space = 1.25 * (self.r + other.r) + (10 if self.adult else 1)
+                d2 = dx * dx + dy * dy
+                if 0 < d2 < space * space:
+                    d = math.sqrt(d2)
+                    push = (space - d) * (1.6 if self.adult else 0.97) / d
+                    self.repel_x += dx * push
+                    self.repel_y += dy * push
+        ax += self.repel_x
+        ay += self.repel_y
         pad = self.r + 5
         ax += 2.12 * (max(0, pad - self.x) - max(0, self.x + pad - 127))
         ay += 1.65 * (max(0, pad + 9 - self.y) - max(0, self.y - 96))
@@ -618,7 +637,7 @@ class Jelly:
             pixels,
             x,
             y,
-            round(w * 2) + 1,
+            round(w * (1.85 if self.adult else 1.55)) + 1,
             ink[22] & 0xFFFFFF,
             44 + (tide_level * 3 // 4) + round(self.heat * 49),
         )
@@ -701,19 +720,26 @@ def ribbons(
             energy += (wave[(col * 5 - t * 3) & 1023] * strength) >> 8
             # Each bright core is surrounded by a soft wake and stray sparks.
             noise = dust[((col - (tick >> 1)) & 127) * 3 + 2]
-            for dy in range(-10, 11):
+            # Sample a narrow core and two moving sparks in its outer wake.
+            # Avoid shading twenty-one pixels per column for a few sparks.
+            for point in range(11):
+                dy = point - 4
+                if point == 9:
+                    dy = (noise & 7) - 10
+                if point == 10:
+                    dy = 3 + ((noise >> 5) & 7)
                 y = center + dy
                 if y < 0 or y > 127:
                     continue
                 at = y * 128 + x
-                if rocks[at]:
+                if rocks[at] >> 24:
                     continue
                 dist = dy
                 if dist < 0:
                     dist = -dist
-                light = (energy * (11 - dist) * (11 - dist)) >> 8
-                if (noise + dy * 37) & 15 == 0:
-                    light += energy
+                light = (energy * (5 - dist)) >> 3
+                if point >= 9:
+                    light = energy * (noise & 15) >> 4
                 if light > 0:
                     old = pixels[at]
                     r = old & 255
@@ -1423,7 +1449,7 @@ def advance():
         surge.advance()
     for i in range(len(colony) - 1, -1, -1):
         j = colony[i]
-        j.swim()
+        j.swim(i)
         if j.age > j.life and not j.adult:
             retire(i)
         elif j.adult:

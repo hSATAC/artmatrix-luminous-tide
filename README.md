@@ -122,7 +122,7 @@ CI checks formatting, runs the tests, validates the manifest and cross-compiles 
 
 To check and package locally, use Python 3.14 with pytest and Ruff. The last command requires a matching build of mpy-cross.
 
-Version 0.3.0 was installed on a Pimoroni Art Matrix. Counts mode was tested with the Unix port of MicroPython and local HTTP and HTTPS servers. Its frame rate on hardware is still unmeasured.
+Version 0.4.0 was tested on a Pimoroni Art Matrix with a four-tide replay over USB. The Unix port of MicroPython also ran 36,000 frames with changing tides, feed interruptions and surface swaps. Local HTTP and HTTPS tests checked feed recovery. Frame rate depends on the colony and other work on the device.
 
 ```sh
 ruff check .
