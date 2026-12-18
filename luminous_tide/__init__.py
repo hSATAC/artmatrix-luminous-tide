@@ -140,7 +140,38 @@ def seawater():
 
 
 reef()
-WATER = seawater()
+BASE_WATER = seawater()
+WATER = BASE_WATER[:]
+
+
+@micropython.viper
+def tint_water(lut: ptr32, base: ptr32, level: int):
+    # Tint the small light table only when the tide crosses a whole step.
+    # A darker indigo shelf at ebb, green shafts at flood and violet depths
+    # during a bloom. The reef keeps its own pigments throughout.
+    for i in range(2048):
+        color = base[i]
+        r = color & 255
+        g = (color >> 8) & 255
+        b = (color >> 16) & 255
+        if level < 40:
+            g = (g * (10 + level)) // 50
+            b = (b * (30 + level)) // 70
+            r = (r * (40 + level)) // 80
+        else:
+            rise = level - 40
+            g += (g * rise) >> 6
+            b += ((b + 48) * rise) >> 8
+            if level > 78:
+                flare = level - 78
+                r += (flare * (30 + (i >> 5))) >> 5
+                g -= (flare * g) >> 6
+                b += flare
+            if g > 255:
+                g = 255
+            if b > 255:
+                b = 255
+        lut[i] = ((color >> 24) << 24) | r | (g << 8) | (b << 16)
 
 
 @micropython.viper
@@ -336,6 +367,7 @@ def current(x, y, power):
 
 @micropython.viper
 def currents(fx: ptr32, fy: ptr32, wave: ptr32, vort: ptr32, tick: int):
+    drift = 21 + (int(tide_level) * 7) // 10
     for y in range(17):
         for x in range(17):
             i = y * 17 + x
@@ -343,8 +375,8 @@ def currents(fx: ptr32, fy: ptr32, wave: ptr32, vort: ptr32, tick: int):
             v = wave[(x * 121 + 256 + tick * 5) & 1023] - 256
             u += ((wave[(x * 81 + y * 38 + tick * 7) & 1023] - 256) * 2) // 3
             v += wave[(x * 87 + y * 59 + tick * 7) & 1023] - 256
-            fx[i] = 2048 + (u * 49 >> 8)
-            fy[i] = 2048 + (v * 24 >> 8)
+            fx[i] = 2048 + (u * drift >> 8)
+            fy[i] = 2048 + (v * drift >> 9)
     for n in range(VORTICES):
         j = n * 6
         left = vort[j + 3] - tick
@@ -578,14 +610,14 @@ class Jelly:
         h = size * (0.82 + 0.22 * self.pulse + 0.044 * pulse)
         c, s = math.cos(self.tilt), math.sin(self.tilt)
         x, y = round(self.x), round(self.y)
-        light = round(self.heat * 6 + pulse * 3)
+        light = round(self.heat * 6 + pulse * 3) + (tide_level - 40) // 10
         glow(
             pixels,
             x,
             y,
             round(w * 2) + 1,
             ink[22] & 0xFFFFFF,
-            74 + round(self.heat * 49),
+            44 + (tide_level * 3 // 4) + round(self.heat * 49),
         )
         tentacles(
             pixels,
@@ -625,7 +657,7 @@ class Jelly:
 
 
 # Drifting plankton, fish schools and foreground sea grass.
-MOTES = const(125)
+MOTES = const(245)
 DUST = words(MOTES * 3)
 for _i in range(MOTES):
     DUST[3 * _i] = getrandbits(15)
@@ -637,7 +669,8 @@ for _i in range(MOTES):
 def habitat(
     pixels: ptr32, dust: ptr32, wave: ptr32, fx: ptr32, fy: ptr32, wake: ptr8, tick: int
 ):
-    for i in range(MOTES):
+    tide_light = int(tide_level)
+    for i in range(45 + 2 * tide_light):
         j = i * 3
         x = dust[j]
         y = dust[j + 1]
@@ -649,10 +682,10 @@ def habitat(
         dust[j + 1] = y
         at = ((y >> 8) << 7) + (x >> 8)
         level = wave[(phase + tick * (6 + (phase & 7))) & 1023]
-        bright = 34 + ((level * (phase & 127)) >> 9)
+        bright = 14 + (tide_light >> 1) + ((level * (phase & 127)) >> 9)
         pixels[at] = OPAQUE | (bright >> 2) | (bright << 8) | ((bright + 45) << 16)
         if (
-            ((level > 465 and phase & 7 == 0) or wake[grid] > 148)
+            ((level > 505 - tide_light and phase & 7 == 0) or wake[grid] > 148)
             and at >= 128
             and at < 16256
         ):
@@ -993,13 +1026,14 @@ class CountFeed:
                 level = row[phase]
                 if not level:
                     continue
-                progress[phase] += level * rate
+                # The same count can feed a sparse or a thriving colony.
+                progress[phase] += level * rate * (60 + tide_level) // 100
                 if progress[phase] < 4000:
                     continue
                 progress[phase] = int(rnd(-800, 800))
                 if phase == 2:
                     # Small streams can still hatch young without filling the reef.
-                    strength = max(1, level * level // 400)
+                    strength = max(1, level * level // 400 + tide_level // 10)
                 else:
                     strength = (level * (18 if phase == 0 else 31) + 99) // 100
                 feed(k, phase, strength)
@@ -1053,6 +1087,7 @@ count_feed = None
 # Optional, slow whole-reef motion shared by all three colours.
 NORMAL_TIDE = const(40)
 tide = 40.0
+tide_level = NORMAL_TIDE
 tide_target = NORMAL_TIDE
 
 
@@ -1126,6 +1161,7 @@ def hatch(parent, power):
         rnd(3.3, 5.8) * min(1.23, power),
         rnd(-0.67, 0.67),
     )
+    young.life += (tide_level - NORMAL_TIDE) * 3
     young.heat = 1
     young.vy = -9
     young.depth = rnd(19, 88)
@@ -1285,7 +1321,7 @@ def feed(kind, phase, total):
         j.heat = 1
         j.beat = frame
         spray(j.x, j.y + j.r * 0.5, kind, round(12 * power), 18 + power * 10)
-        if j.charge >= 12 or getrandbits(2) == 0:
+        if j.charge >= 12 or getrandbits(8) < tide_level * 8 // 5:
             hatch(j, 0.93 + power * 0.24)
             j.charge = 0
     elif surge is None:
@@ -1296,8 +1332,11 @@ def feed(kind, phase, total):
 
 
 def advance():
-    global surge, next_random, tide
+    global surge, next_random, tide, tide_level
     tide += (tide_target - tide) * 0.032
+    if round(tide) != tide_level:
+        tide_level = round(tide)
+        tint_water(WATER, BASE_WATER, tide_level)
     if surge is not None and frame - surge.release >= WAVE_FRAMES:
         surge = None
         WAKE[:] = bytes(len(WAKE))

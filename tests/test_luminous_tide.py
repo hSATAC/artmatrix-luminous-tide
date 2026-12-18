@@ -517,3 +517,41 @@ def test_tide_rises_and_recedes_across_modes(monkeypatch):
     clock.http.responses.append("broken")
     step(scene, clock, 10000)
     assert scene["tide_target"] == 40
+
+
+def test_tide_changes_water_current_and_hatch_rate_without_error_waves(monkeypatch):
+    def run(level):
+        scene, _ = load_scene(monkeypatch)
+        scene["accept_feed"](
+            {"tide": level, "counts": {"cyan": 12, "orange": 6, "violet": 8}}
+        )
+        population = []
+        for i in range(600):
+            scene["advance"]()
+            scene["frame"] += 1
+            if i > 250:
+                population.append(len(scene["colony"]))
+        scene["render"](scene["screen"])
+        assert scene["surge"] is None
+        assert all(p >> 24 == 255 for p in scene["screen"])
+        assert 3 <= min(population) <= max(population) <= scene["MAX_JELLIES"]
+        return (
+            sum(population) / len(population),
+            sum((c >> 8) & 255 for c in scene["WATER"]),
+            sum(abs(v - 2048) for v in scene["FIELD_X"]),
+        )
+
+    ebb, normal, peak, storm = [run(t) for t in (5, 40, 80, 100)]
+    assert ebb[0] < normal[0] < peak[0] <= storm[0]
+    assert ebb[1] < normal[1] < peak[1]
+    assert ebb[2] < peak[2]
+    assert storm[0] >= 10
+
+
+def test_tide_does_not_spawn_without_blooms(tide):
+    scene, _ = tide
+    scene["accept_feed"]({"tide": 100, "counts": {"cyan": {"current": 100}}})
+    for _ in range(540):
+        scene["advance"]()
+        scene["frame"] += 1
+    assert len(scene["colony"]) == 3
