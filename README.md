@@ -83,6 +83,16 @@ You can mix individual effects with a single count for another colour. The examp
 
 With individual effects, only a positive `wave` count requests a ripple. The strongest request wins. In counts mode the reef can start one wave every 160 animation frames (8 seconds at 20 FPS). Requests during that cooldown are skipped. Send zero after a single event to avoid repeated waves. A zero lets existing motion finish and stops new activity for that effect.
 
+### Shape the whole reef with a tide
+
+Pass an optional top-level `tide` alongside `counts` or the three colours in direct mode. Use a whole number from 0 to 100. The default is 40. For example, use the number of visitors in a park over a minute for the tide and individual bird sightings for each colour.
+
+```json
+{"tide": 85, "counts": {"cyan": 12, "orange": 6, "violet": 8}}
+```
+
+The water shifts gradually between levels. Try 5 for a dark sparse reef, 40 for daylight, 80 for turquoise water with stronger currents and 100 for drifting ribbons of bioluminescent plankton. A high tide also increases the frequency of feeding in counts mode and helps young jellyfish live longer. The tide alone cannot hatch a jellyfish or trigger a wave. Omit it to return to the usual light.
+
 ### Set effect levels directly
 
 For exact strengths, omit the outer `counts` key. This keeps the original 0–100 format. The sample below draws plankton toward the cyan jellyfish, stirs the water, hatches an orange baby and sends a violet wave across the reef.
@@ -108,7 +118,7 @@ With direct levels, each valid response replaces pending effects. A wave already
 
 ## Verification
 
-CI checks formatting, runs the tests, validates the manifest and cross-compiles for the RP2350. A successful run provides the four-file install ZIP for 14 days. Tags such as `v0.3.0` must match the version in `package.json`.
+CI checks formatting, runs the tests, validates the manifest and cross-compiles for the RP2350. A successful run provides the four-file install ZIP for 14 days. Tags such as `v0.4.0` must match the version in `package.json`.
 
 To check and package locally, use Python 3.14 with pytest and Ruff. The last command requires a matching build of mpy-cross.
 

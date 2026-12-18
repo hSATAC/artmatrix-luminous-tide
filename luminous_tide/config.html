@@ -68,6 +68,12 @@
     <small>Omitted effects count as zero. Only the strongest wave plays. In counts mode waves are spaced at least 8 seconds apart at 20 FPS. Send 0 on the next poll for a one-off ripple.</small>
   </details>
   <details>
+    <summary>Change the tide across the whole reef</summary>
+    <p>Try <code>{"tide":85,"counts":{"cyan":12,"orange":6,"violet":8}}</code>. Use a separate slow signal such as the number of people in a park over the last minute. Each colour can still respond to individual events.</p>
+    <p>Set <code>tide</code> to a whole number from 0 to 100 alongside <code>counts</code> or alongside the colours in direct mode. Try 5 for deep blue water, 40 for a sunlit reef, 80 for strong currents and 100 for shimmering plankton ribbons.</p>
+    <small>Changes ease in over a few seconds. A high tide helps young jellyfish thrive when there are blooms. Omit tide to return to 40.</small>
+  </details>
+  <details>
     <summary>Set exact effect levels from 0 to 100</summary>
     <p>For direct control, leave out the outer <code>counts</code> key. Use whole numbers from 0 to 100. The reef uses these levels without learning a baseline.</p>
     <pre>{

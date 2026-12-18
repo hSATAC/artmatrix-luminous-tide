@@ -577,6 +577,9 @@ class Jelly:
         index = clamp(round(self.y / 8), 0, 16) * 17 + clamp(round(self.x / 8), 0, 16)
         ax = (FIELD_X[index] - 2048) * 0.075 + (64 - self.x) * 0.084 + self.aim * 2.4
         ay = (FIELD_Y[index] - 2048) * 0.07 + (self.depth - self.y) * 0.21 + 5.6
+        # Young spread into deeper water as the surface gets crowded.
+        if not self.adult and tide_level > 40:
+            ay += (self.depth + 12 - self.y) * ((tide_level - 40) * 0.005)
         for other in colony:
             if other is self or (self.adult and not other.adult):
                 continue
@@ -663,6 +666,72 @@ for _i in range(MOTES):
     DUST[3 * _i] = getrandbits(15)
     DUST[3 * _i + 1] = getrandbits(15)
     DUST[3 * _i + 2] = getrandbits(10)
+
+
+@micropython.viper
+def ribbons(
+    pixels: ptr32,
+    rocks: ptr32,
+    wave: ptr32,
+    flow: ptr32,
+    dust: ptr32,
+    tick: int,
+    strength: int,
+):
+    # Two plankton fronts fold through one another. Sample the vertical
+    # current between grid columns so a passing pressure wave bends the light.
+    if strength <= 0:
+        return
+    for layer in range(2):
+        t = tick * (3 + layer) + layer * 389
+        for col in range(128):
+            x = col
+            if layer:
+                x = 127 - col
+            phase = col * 8 - t + (wave[(col * 5 + t) & 1023] >> 1)
+            center = 34 + layer * 36 + (wave[phase & 1023] >> 4)
+            center += (wave[(col * 13 + t * 2) & 1023] >> 5) - 8
+            center += (wave[(t + 451 * layer) & 1023] >> 4) - 16
+            cell = (center >> 3) * 17 + (x >> 3)
+            lift = (flow[cell] - 2048) * (8 - (x & 7)) + (flow[cell + 1] - 2048) * (
+                x & 7
+            )
+            center += lift >> 8
+            energy = (wave[(phase * 2 - tick * 4) & 1023] * strength) >> 7
+            energy += (wave[(col * 5 - t * 3) & 1023] * strength) >> 8
+            # Each bright core is surrounded by a soft wake and stray sparks.
+            noise = dust[((col - (tick >> 1)) & 127) * 3 + 2]
+            for dy in range(-10, 11):
+                y = center + dy
+                if y < 0 or y > 127:
+                    continue
+                at = y * 128 + x
+                if rocks[at]:
+                    continue
+                dist = dy
+                if dist < 0:
+                    dist = -dist
+                light = (energy * (11 - dist) * (11 - dist)) >> 8
+                if (noise + dy * 37) & 15 == 0:
+                    light += energy
+                if light > 0:
+                    old = pixels[at]
+                    r = old & 255
+                    g = (old >> 8) & 255
+                    b = ((old >> 16) & 255) + light
+                    if layer:
+                        r += light
+                        g += light >> 2
+                    else:
+                        g += (light * 3) >> 1
+                        r += light >> 3
+                    if r > 255:
+                        r = 255
+                    if g > 255:
+                        g = 255
+                    if b > 255:
+                        b = 255
+                    pixels[at] = OPAQUE | r | (g << 8) | (b << 16)
 
 
 @micropython.viper
@@ -1364,6 +1433,8 @@ def advance():
 
 def render(pixels):
     ocean(pixels, REEF, WATER, RAYS, SIN, frame)
+    if tide_level > 80:
+        ribbons(pixels, REEF, SIN, FIELD_Y, DUST, frame, tide_level - 80)
     habitat(pixels, DUST, SIN, FIELD_X, FIELD_Y, WAKE, frame)
     if surge is not None:
         surge.draw(pixels)

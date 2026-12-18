@@ -555,3 +555,21 @@ def test_tide_does_not_spawn_without_blooms(tide):
         scene["advance"]()
         scene["frame"] += 1
     assert len(scene["colony"]) == 3
+
+
+def test_bioluminescence_bends_with_the_live_current_and_leaves_the_reef_intact(tide):
+    scene, _ = tide
+
+    def paint(flow, strength):
+        pixels = Surface()
+        scene["ribbons"](
+            pixels, scene["REEF"], scene["SIN"], flow, scene["DUST"], 176, strength
+        )
+        return pixels
+
+    still = [2048] * 289
+    assert not any(paint(still, 0))
+    lit = paint(still, 20)
+    assert sum(bool(c) for c in lit) > 200
+    assert not any(c and rock for c, rock in zip(lit, scene["REEF"], strict=True))
+    assert lit != paint([2200] * 289, 20)
