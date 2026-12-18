@@ -1,10 +1,14 @@
 # Luminous Tide
 
-![Luminous Tide on a 128 by 128 canvas](luminous_tide/thumbnail.png)
-
 By [Ash Wu(hSATAC)](https://github.com/hSATAC)
 
 Three luminous jellyfish drift through a living reef. This MicroPython and Viper plugin runs locally on a 128 × 128 Pimoroni Art Matrix with stock firmware v1.0.0. It works offline by default. An optional JSON feed lets you shape the scene with your own data.
+
+[![A cyan wave rolls through the reef, followed by an orange wave as the jellyfish multiply and settle](media/luminous-tide.gif)](https://raw.githubusercontent.com/hSATAC/artmatrix-luminous-tide/main/media/luminous-tide.mp4)
+
+[Watch the full 50-second simulation at 20 FPS (MP4)](https://raw.githubusercontent.com/hSATAC/artmatrix-luminous-tide/main/media/luminous-tide.mp4)
+
+This preview uses simulated counts. At 10 seconds, cyan rises from 3 to 3,000 and sends a wave across the reef. At 20 seconds, orange jumps from 2 to 23 and sends its own wave, even as cyan stays near 3,000. At 30 seconds, activity drops and the young keep drifting.
 
 ## Install
 
@@ -35,9 +39,51 @@ Changing a setting saves the configuration and reloads the scene. Animation stat
 
 ## Optional JSON feed
 
+Random motion gives the reef a rhythm of its own. A feed lets you recognise things you care about in the way the jellyfish move. You might see the cyan jellyfish stir when birds visit your feeder, or a violet ripple when a friend across the ocean sends a message. Your server can keep the details private and share only the numbers.
+
 Open **Luminous Tide** in the display settings. Enter an HTTP or HTTPS URL that the board can reach and set **Poll interval (seconds)** to a whole number from 1 to 3600. The default is 10. You can use a hostname or IPv4 address, an optional port, a path and a query string. Use a trusted endpoint with no secrets. The display stores the URL in its settings and the [stock TLS client](https://github.com/pimoroni/artmatrix/blob/v1.0.0/modules/python/fetch.py#L282-L288) skips certificate verification.
 
-Respond to a GET request with HTTP 200 and up to 4 KiB of JSON. For example, this sample draws plankton toward the cyan jellyfish, stirs the water, gives the orange jellyfish a chance to spawn and sends a violet wave across the reef.
+Respond to GET with HTTP 200 and up to 4 KiB of JSON. Include at least one recognised colour with a count or a recognised effect. Missing colours and effects count as zero. To keep the reef quiet, return `{"counts":{"cyan":0}}`. A timeout, a failed request, an oversized response or invalid data switches the colony to random activity until the next valid sample. Clear the URL to stop polling.
+
+Every colour supports all four effects (`gather`, `current`, `bloom` and `wave`) in both formats. Under `counts` the reef scales the numbers for you. Without `counts`, the original 0–100 controls work unchanged.
+
+### Send counts for automatic scaling
+
+For a 10-second poll interval, send the number of events in the latest 10 seconds. Use non-negative whole numbers. If your source keeps a running total, send the difference between readings. No daily maximum or calibration is needed.
+
+```json
+{
+  "counts": {
+    "cyan": 3000,
+    "orange": 2,
+    "violet": 1
+  }
+}
+```
+
+One number per colour drives gathering, currents and blooms continuously between polls. A large count makes the colony busier. A rise relative to its usual activity gives that colour an extra boost. Changes in orange remain visible even when cyan is much busier. A rise from 2 to 23 can send an orange wave even with cyan near 3000.
+
+The plugin compresses the range with a logarithm and compares each reading with a moving average for that colour and effect. It limits how far a single spike can shift the average. Values above one billion have the same effect as one billion. The averages stay in RAM and reset when the plugin reloads. A first reading sets the baseline. An automatic wave needs a count of at least 8 and at least three times the previous reading.
+
+### Give each effect its own meaning
+
+You can mix individual effects with a single count for another colour. The example below ties cyan currents to birds, lets the orange colony follow passing bikes and requests a violet wave for a message.
+
+```json
+{
+  "counts": {
+    "cyan": {"current": 4},
+    "orange": 12,
+    "violet": {"wave": 1}
+  }
+}
+```
+
+With individual effects, only a positive `wave` count requests a ripple. The strongest request wins. In counts mode the reef can start one wave every 160 animation frames (8 seconds at 20 FPS). Requests during that cooldown are skipped. Send zero after a single event to avoid repeated waves. A zero lets existing motion finish and stops new activity for that effect.
+
+### Set effect levels directly
+
+For exact strengths, omit the outer `counts` key. This keeps the original 0–100 format. The sample below draws plankton toward the cyan jellyfish, stirs the water, hatches an orange baby and sends a violet wave across the reef.
 
 ```json
 {
@@ -56,13 +102,13 @@ Each colour accepts any combination of the four effects. Include at least one re
 | `bloom` | Releases sparks and adds energy toward hatching a baby of the same colour. |
 | `wave` | Sends a wave through the colony. Only the strongest colour launches a wave per response. |
 
-Each valid response replaces pending effects. A wave already in motion finishes first. A constant value triggers the effect again on every poll. For a single pulse, return a positive value once, then return zero. For example, `{"cyan":{"wave":0}}` keeps the reef swimming quietly. A timeout, a failed request, an oversized body or invalid data switches the colony to random activity until the next valid response. Clear the URL to stop polling.
+With direct levels, each valid response replaces pending effects. A wave already in motion finishes first. A constant value triggers the effect again on every poll. Most effects start within 2.5 seconds at 20 FPS. A bloom of 36 or more hatches one baby. Smaller blooms accumulate energy and have a chance to hatch one early.
 
 ## Verification
 
 Run the tests with Python and pytest. Use a matching build of mpy-cross for the optional ARM compilation check.
 
-Version 0.1.0 ran on an Art Matrix. The revised wave and optional feed in 0.2.0 have been exercised with the Unix port of MicroPython, including local HTTP and HTTPS servers. The frame rate of this revision on hardware is still unmeasured.
+Version 0.3.0 was installed on a Pimoroni Art Matrix. Counts mode was tested with the Unix port of MicroPython and local HTTP and HTTPS servers. Its frame rate on hardware is still unmeasured.
 
 ```sh
 python -m pytest -q tests/test_luminous_tide.py
@@ -75,6 +121,7 @@ Use the MicroPython revision pinned in the [firmware build script](https://githu
 
 | Version | What changed |
 | --- | --- |
+| [v0.3.0](https://github.com/hSATAC/artmatrix-luminous-tide/tree/v0.3.0) | Automatic scaling for raw counts and continuous activity between polls |
 | [v0.2.0](https://github.com/hSATAC/artmatrix-luminous-tide/tree/v0.2.0) | Optional JSON feed with direct controls and offline fallback |
 | [v0.1.1](https://github.com/hSATAC/artmatrix-luminous-tide/tree/v0.1.1) | Waves that travel through the jellyfish, fish and sea grass |
 | [v0.1.0](https://github.com/hSATAC/artmatrix-luminous-tide/tree/v0.1.0) | Offline reef with three adult jellyfish and up to nine young |

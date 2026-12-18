@@ -101,13 +101,18 @@ def test_no_address_plays_randomly_without_requests(tide):
     assert scene["events"] and not clock.http.calls
 
 
-def test_settings_example_is_a_working_sample(tide):
-    scene, _ = tide
+def test_settings_examples_are_working_samples(monkeypatch):
+    scene, clock = load_scene(monkeypatch, data_url="https://ocean.test")
     page = (PLUGIN / "config.html").read_text()
-    example = re.search(r"<pre[^>]*>(.*?)</pre>", page, re.DOTALL)
-    assert example
-    data = json.loads(html.unescape(re.sub(r"<[^>]*>", "", example[1])))
-    assert scene["levels"](data) == [[70, 30, 0, 0], [0, 0, 50, 0], [0, 0, 0, 80]]
+    examples = re.findall(r"<pre[^>]*>(.*?)</pre>", page, re.DOTALL)
+    assert len(examples) == 3
+    for example in examples:
+        sample = html.unescape(re.sub(r"<[^>]*>", "", example))
+        clock.http.responses.append(sample)
+        step(scene, clock, 10000)
+        assert scene["next_random"] is None
+    fixed = json.loads(sample)
+    assert scene["levels"](fixed) == [[70, 30, 0, 0], [0, 0, 50, 0], [0, 0, 0, 80]]
 
 
 def test_saved_url_is_safe_for_a_double_quoted_attribute(monkeypatch):
@@ -382,3 +387,106 @@ def test_pressure_moves_water_only_at_the_front(tide):
     assert fy[4 * 17 + 8] < 2048 < fy[12 * 17 + 8]
     assert fx[8 * 17 + 8] == fy[0] == 2048
     assert scene["WAKE"][8 * 17 + 12] > scene["WAKE"][8 * 17 + 8]
+
+
+def send_counts(scene, clock, data):
+    clock.http.responses.append(json.dumps({"counts": data}))
+    step(scene, clock, 10000)
+
+
+def test_counts_scale_separately_and_preserve_a_busy_baseline(monkeypatch):
+    scene, clock = load_scene(monkeypatch, data_url="https://ocean.test")
+    for _ in range(24):
+        send_counts(scene, clock, {"cyan": 5000, "orange": 2, "violet": 0})
+    busy, quiet, idle = [j.target for j in scene["colony"][:3]]
+    assert idle < quiet < busy < 19
+    assert scene["surge"] is None
+    send_counts(scene, clock, {"cyan": 5000, "orange": 23})
+    assert scene["surge"].parent is scene["colony"][1]
+    assert scene["colony"][0].target == busy
+
+
+def test_single_spike_does_not_flatten_the_following_sample(monkeypatch):
+    scene, clock = load_scene(monkeypatch, data_url="https://ocean.test")
+    send_counts(scene, clock, {"cyan": 6})
+    normal = scene["colony"][0].target
+    send_counts(scene, clock, {"cyan": 1_000_000_000})
+    peak = scene["colony"][0].target
+    send_counts(scene, clock, {"cyan": 6})
+    recovered = scene["colony"][0].target
+    assert peak > normal + 3
+    assert abs(recovered - normal) < 0.6
+
+
+def test_raw_effects_can_be_mixed_with_single_counts(monkeypatch):
+    scene, clock = load_scene(monkeypatch, data_url="https://ocean.test")
+    send_counts(scene, clock, {"cyan": 0, "violet": {"wave": 2700}})
+    assert scene["surge"].parent is scene["colony"][2]
+    assert not scene["events"]
+
+
+def test_local_rhythm_is_independent_of_poll_frequency(monkeypatch):
+    def playback(interval):
+        scene, clock = load_scene(
+            monkeypatch, data_url="http://test", poll_seconds=interval
+        )
+        clock.http.responses.extend(['{"counts":{"cyan":20000}}'] * 10)
+        actions = []
+        scene["feed"] = lambda k, phase, n: actions.append(
+            (scene["frame"], k, phase, n)
+        )
+        for tick in range(200):
+            if tick % (interval * 20) == 0:
+                scene["poll"](tick * 50)
+            scene["advance"]()
+            scene["frame"] += 1
+        return actions
+
+    actions = playback(10)
+    assert actions == playback(1)
+    assert {k for _, k, _, _ in actions} == {0}
+    assert {phase for _, _, phase, _ in actions} == {0, 1, 2}
+    assert any(tick > 120 for tick, *_ in actions)
+
+
+def test_counts_zero_quiets_activity_and_bad_input_recovers(monkeypatch):
+    scene, clock = load_scene(monkeypatch, data_url="https://ocean.test")
+    send_counts(scene, clock, {"cyan": 800})
+    send_counts(scene, clock, {"cyan": -1})
+    assert scene["events"]
+    send_counts(scene, clock, {"cyan": 0})
+    actions = []
+    scene["feed"] = lambda *args: actions.append(args)
+    for _ in range(205):
+        scene["advance"]()
+        scene["frame"] += 1
+    assert not actions
+    assert not scene["events"]
+
+
+def test_fixed_sample_after_counts_uses_original_wave_rules(monkeypatch):
+    scene, clock = load_scene(monkeypatch, data_url="https://ocean.test")
+    send_counts(scene, clock, {"cyan": 7000})
+    clock.http.responses.append('{"orange":{"wave":35}}')
+    step(scene, clock, 10000)
+    assert scene["surge"].parent is scene["colony"][1]
+
+
+@pytest.mark.parametrize("bad", [True, 4.5, "3", None, {"gather": -1}, {}])
+def test_invalid_counts_use_random_playback_without_training(monkeypatch, bad):
+    scene, clock = load_scene(monkeypatch, data_url="https://ocean.test")
+    send_counts(scene, clock, {"cyan": bad})
+    assert scene["events"]
+    send_counts(scene, clock, {"cyan": 10_000})
+    assert scene["surge"] is None
+
+
+def test_auto_wave_needs_a_real_jump_and_time_to_recover(monkeypatch):
+    scene, clock = load_scene(monkeypatch, data_url="http://test")
+    for tick, value in [(0, 1), (20, 6), (40, 18), (115, 54), (205, 162)]:
+        scene["frame"] = tick
+        send_counts(scene, clock, {"orange": value})
+        if tick == 40 or tick == 205:
+            assert scene["surge"].parent is scene["colony"][1]
+        else:
+            assert scene["surge"] is None

@@ -911,7 +911,7 @@ EFFECTS = ("gather", "current", "bloom", "wave")
 WAVE_FRAMES = const(43)
 
 
-def levels(data):
+def levels(data, counts=False):
     """Validate the whole sample before changing any part of the scene."""
     if not isinstance(data, dict):
         raise ValueError("Expected a JSON object")
@@ -919,19 +919,96 @@ def levels(data):
     result = []
     for name in COLOURS:
         group = data.get(name, {})
+        if counts and type(group) is int:
+            group = {"gather": group, "current": group, "bloom": group}
         if not isinstance(group, dict):
             raise ValueError("Expected an object for each colour")
         row = []
         for effect in EFFECTS:
             value = group.get(effect, 0)
-            if type(value) is not int or not 0 <= value <= 100:
-                raise ValueError("Expected an integer from 0 to 100")
+            if type(value) is not int or value < 0 or (not counts and value > 100):
+                raise ValueError("Invalid activity level")
+            if counts:
+                value = min(value, 1_000_000_000)
             found = found or effect in group
             row.append(value)
         result.append(row)
     if not found:
         raise ValueError("Missing colour or effect")
     return result
+
+
+class CountFeed:
+    """Turn counts into ongoing activity, independent of the polling clock."""
+
+    def __init__(self):
+        self.mean = [[None] * 4 for _ in COLOURS]
+        self.previous = [None] * 3
+        self.progress = [[int(rnd(1800, 3900)) for _ in range(3)] for _ in COLOURS]
+        self.next_wave = 0
+
+    def scale(self, k, phase, count):
+        # Keep absolute differences on a log scale. Give a temporary boost
+        # to changes relative to this colour and effect's own recent activity.
+        size = math.log(1 + count)
+        mean = self.mean[k][phase]
+        if mean is None:
+            mean = size
+        change = size - mean
+        # Limit how far a single outlier can move the baseline.
+        weight = poll_seconds / (50 + poll_seconds)
+        self.mean[k][phase] = mean + weight * clamp(change, -1.2, 1.2)
+        if count == 0:
+            return 0
+        level = 100 * size / (size + 4) + 30 * change / (abs(change) + 1.5)
+        return clamp(round(level), 10, 96)
+
+    def accept(self, data, sample):
+        self.activity = sample
+        strongest = 0
+        source = 0
+        for k, row in enumerate(sample):
+            previous = self.previous[k]
+            simple = type(data.get(COLOURS[k])) is int
+            count = row[1]
+            self.previous[k] = count if simple else None
+            for phase in range(4):
+                row[phase] = self.scale(k, phase, row[phase])
+            colony[k].target = 9 + 0.02 * row[0] + 0.075 * row[1]
+            # A steady stream must not send a shock on every poll.
+            if simple and previous is not None and count >= max(8, 3 * previous):
+                row[3] = row[1]
+            if row[3] > strongest:
+                source, strongest = k, row[3]
+        if strongest and frame >= self.next_wave:
+            queue_wave(source, strongest)
+            self.next_wave = frame + 160
+
+    def play(self):
+        # Forty steps per ten seconds at 20 FPS. Keep each clock running
+        # across polls so even a constant sample has a changing rhythm.
+        for k, row in enumerate(self.activity):
+            progress = self.progress[k]
+            for phase, rate in enumerate((7, 5, 2)):
+                level = row[phase]
+                if not level:
+                    continue
+                progress[phase] += level * rate
+                if progress[phase] < 4000:
+                    continue
+                progress[phase] = int(rnd(-800, 800))
+                if phase == 2:
+                    # Small streams can still hatch young without filling the reef.
+                    strength = max(1, level * level // 400)
+                else:
+                    strength = (level * (18 if phase == 0 else 31) + 99) // 100
+                feed(k, phase, strength)
+
+
+def queue_wave(source, strength):
+    # Finish the previous wave without letting it swallow a new colour.
+    when = frame if surge is None else max(frame, surge.release + WAVE_FRAMES)
+    events.append((when, source, 3, (strength * 6 + 99) // 100))
 
 
 def apply_sample(sample):
@@ -950,9 +1027,7 @@ def apply_sample(sample):
         if row[3] > strongest:
             source, strongest = k, row[3]
     if strongest:
-        # Finish the previous wave without letting it swallow a new colour.
-        when = frame if surge is None else max(frame, surge.release + WAVE_FRAMES)
-        events.append((when, source, 3, (strongest * 6 + 99) // 100))
+        queue_wave(source, strongest)
     events.sort(reverse=True)
 
 
@@ -972,10 +1047,11 @@ if data_url:
 last_poll = None
 fetching = False
 next_random = 0 if client is None else None
+count_feed = None
 
 
 def poll(now):
-    global last_poll, fetching, next_random
+    global last_poll, fetching, next_random, count_feed
     elapsed = time.ticks_diff(now, last_poll) if last_poll is not None else None
     try:
         if not fetching:
@@ -992,7 +1068,9 @@ def poll(now):
             return
         if state != fetch.AsyncFetch.DONE:
             raise ValueError("Incomplete response")
-        sample = levels(client.to_json())
+        data = client.to_json()
+        counts = isinstance(data, dict) and "counts" in data
+        sample = levels(data["counts"] if counts else data, counts)
     except (OSError, ValueError, TypeError, IndexError, fetch.HTTPException) as error:
         client.reset()
         last_poll = time.ticks_ms()
@@ -1001,7 +1079,15 @@ def poll(now):
             events.clear()
             next_random = frame
     else:
-        apply_sample(sample)
+        if counts:
+            if next_random is not None or count_feed is None:
+                events.clear()
+            if count_feed is None:
+                count_feed = CountFeed()
+            count_feed.accept(data["counts"], sample)
+        else:
+            count_feed = None
+            apply_sample(sample)
         next_random = None
     fetching = False
 
@@ -1197,6 +1283,8 @@ def advance():
     if next_random is not None and frame >= next_random:
         batch()
         next_random = frame + 200
+    if next_random is None and count_feed is not None and frame % 5 == 0:
+        count_feed.play()
     while events and events[-1][0] <= frame:
         _, kind, phase, total = events.pop()
         feed(kind, phase, total)

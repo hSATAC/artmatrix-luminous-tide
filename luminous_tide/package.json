@@ -1,7 +1,7 @@
 {
   "name": "Luminous Tide",
-  "version": "0.2.0",
-  "hash": "cd9f99bef230",
+  "version": "0.3.0",
+  "hash": "681afe58b2e8",
   "description": "Glowing jellyfish with random motion or a custom JSON feed",
   "author": "Ash Wu(hSATAC)",
   "category": "Visualisations",
